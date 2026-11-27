@@ -1,0 +1,260 @@
+# Replaces the blind half of Node-RED tab "Blind Automation".
+# The aircon half is now in packages/hc_climate.yaml.
+# Needs: custom_templates/hc_blinds.jinja
+#
+# Modes (input_select.blind_mode), same as the flow:
+#   Off            - nothing automatic.
+#   Winter         - sun tracking: open while the sun shines into the window, else closed.
+#                    Cloud >= 75 %, low sun and the "house blocking sun" rules close them.
+#   Summer/Blackout- sun control keeps blinds closed (restrict mode, floor length 0).
+#   Off - Summer   - no sun tracking; blinds close at input_datetime.summer_close_time and
+#                    open at input_datetime.summer_open_time.
+#
+# Manual override: if a blind ends up somewhere other than where this package last put it,
+# it is left alone for 2 h (timer.*_override), then goes back to automatic.
+# That replaces the Node-RED user-id / call_service checks. Those checks were broken for
+# the bedroom blinds: they looked for cover.br_left_blind / cover.br_right_blind, which no
+# longer exist.
+#
+# The four sensor.*_blind_plan sensors show what each blind should do and why. They have
+# new names so they can run next to the Node-RED sensor.*_blind_control_status ones.
+#
+# Dry run: nothing here moves a blind until input_boolean.blinds_climate_live is on
+# (packages/hc_dry_run.yaml). Until then the plan sensors just show what would happen.
+#
+# Weather: uses weather.home cloud_coverage instead of the OpenWeatherMap node.
+
+input_number:
+  bedroom_left_blind_commanded:
+    name: Bedroom left blind - last commanded position
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  bedroom_right_blind_commanded:
+    name: Bedroom right blind - last commanded position
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  living_room_left_blind_commanded:
+    name: Living room left blind - last commanded position
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+  living_room_right_blind_commanded:
+    name: Living room right blind - last commanded position
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+
+timer:
+  bedroom_left_blind_override:
+    name: Bedroom left blind manual override
+    duration: "02:00:00"
+    restore: true
+  bedroom_right_blind_override:
+    name: Bedroom right blind manual override
+    duration: "02:00:00"
+    restore: true
+  living_room_left_blind_override:
+    name: Living room left blind manual override
+    duration: "02:00:00"
+    restore: true
+  living_room_right_blind_override:
+    name: Living room right blind manual override
+    duration: "02:00:00"
+    restore: true
+
+template:
+  - sensor:
+      - name: Bedroom left blind plan
+        unique_id: bedroom_left_blind_plan
+        icon: mdi:blinds
+        state: >-
+          {% from 'hc_blinds.jinja' import bedroom_left %}{{ (bedroom_left() | from_json).reason }}
+        attributes:
+          target: >-
+            {% from 'hc_blinds.jinja' import bedroom_left %}{{ (bedroom_left() | from_json).target }}
+      - name: Bedroom right blind plan
+        unique_id: bedroom_right_blind_plan
+        icon: mdi:blinds
+        state: >-
+          {% from 'hc_blinds.jinja' import bedroom_right %}{{ (bedroom_right() | from_json).reason }}
+        attributes:
+          target: >-
+            {% from 'hc_blinds.jinja' import bedroom_right %}{{ (bedroom_right() | from_json).target }}
+      - name: Living room left blind plan
+        unique_id: living_room_left_blind_plan
+        icon: mdi:blinds
+        state: >-
+          {% from 'hc_blinds.jinja' import living_left %}{{ (living_left() | from_json).reason }}
+        attributes:
+          target: >-
+            {% from 'hc_blinds.jinja' import living_left %}{{ (living_left() | from_json).target }}
+      - name: Living room right blind plan
+        unique_id: living_room_right_blind_plan
+        icon: mdi:blinds
+        state: >-
+          {% from 'hc_blinds.jinja' import living_right %}{{ (living_right() | from_json).reason }}
+        attributes:
+          target: >-
+            {% from 'hc_blinds.jinja' import living_right %}{{ (living_right() | from_json).target }}
+
+script:
+  blind_set_position:
+    alias: Blind - set position (records it as commanded)
+    mode: parallel
+    fields:
+      cover: { example: cover.left_shade }
+      commanded: { example: input_number.living_room_left_blind_commanded }
+      position: { example: 100 }
+    sequence:
+      # Record first so the override detector doesn't treat our own move as manual.
+      - action: input_number.set_value
+        target: { entity_id: "{{ commanded }}" }
+        data: { value: "{{ position | int }}" }
+      - action: cover.set_cover_position
+        target: { entity_id: "{{ cover }}" }
+        data: { position: "{{ position | int }}" }
+
+automation:
+  # ---------------------------------------------------------------- sun tracking
+  - id: blinds_sun_control
+    alias: Blinds - sun control
+    description: Migrated from Node-RED blind-control nodes
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.bedroom_left_blind_plan
+          - sensor.bedroom_right_blind_plan
+          - sensor.living_room_left_blind_plan
+          - sensor.living_room_right_blind_plan
+        attribute: target
+      - trigger: state
+        entity_id: input_select.blind_mode
+      - trigger: time_pattern
+        minutes: /15
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: input_boolean.blinds_climate_live
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.blinds_climate_live
+        state: "on"
+      - condition: state
+        entity_id: input_select.blind_mode
+        state: [Winter, Summer, Blackout]
+    variables:
+      blinds:
+        - { cover: cover.bedroom_left_blind, sensor: sensor.bedroom_left_blind_plan, cmd: input_number.bedroom_left_blind_commanded }
+        - { cover: cover.bedroom_right_blind, sensor: sensor.bedroom_right_blind_plan, cmd: input_number.bedroom_right_blind_commanded }
+        - { cover: cover.left_shade, sensor: sensor.living_room_left_blind_plan, cmd: input_number.living_room_left_blind_commanded }
+        - { cover: cover.right_shade, sensor: sensor.living_room_right_blind_plan, cmd: input_number.living_room_right_blind_commanded }
+    actions:
+      - delay: { seconds: 2 }   # let the status sensors re-render after a mode change
+      - repeat:
+          for_each: "{{ blinds }}"
+          sequence:
+            - variables:
+                target: "{{ state_attr(repeat.item.sensor, 'target') }}"
+                current: "{{ state_attr(repeat.item.cover, 'current_position') }}"
+            - if:
+                - condition: template
+                  value_template: >-
+                    {{ target is number and current is number
+                       and ((target - current) | abs > 2
+                            or (states(repeat.item.cmd) | int(-1)) != target) }}
+              then:
+                - action: script.blind_set_position
+                  data:
+                    cover: "{{ repeat.item.cover }}"
+                    commanded: "{{ repeat.item.cmd }}"
+                    position: "{{ target }}"
+
+  # ---------------------------------------------------------------- manual override
+  - id: blinds_manual_override_detect
+    alias: Blinds - detect manual override
+    mode: parallel
+    triggers:
+      - trigger: state
+        entity_id:
+          - cover.bedroom_left_blind
+          - cover.bedroom_right_blind
+          - cover.left_shade
+          - cover.right_shade
+        attribute: current_position
+        for: { seconds: 30 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.blinds_climate_live
+        state: "on"
+      - condition: state
+        entity_id: input_select.blind_mode
+        state: [Winter, Summer, Blackout]
+    variables:
+      map:
+        cover.bedroom_left_blind: { cmd: input_number.bedroom_left_blind_commanded, timer: timer.bedroom_left_blind_override }
+        cover.bedroom_right_blind: { cmd: input_number.bedroom_right_blind_commanded, timer: timer.bedroom_right_blind_override }
+        cover.left_shade: { cmd: input_number.living_room_left_blind_commanded, timer: timer.living_room_left_blind_override }
+        cover.right_shade: { cmd: input_number.living_room_right_blind_commanded, timer: timer.living_room_right_blind_override }
+      b: "{{ map[trigger.entity_id] }}"
+      pos: "{{ state_attr(trigger.entity_id, 'current_position') | int(-1) }}"
+      cmd: "{{ states(b.cmd) | int(-1) }}"
+    actions:
+      - choose:
+          # Moved somewhere we didn't send it -> start (or restart) the 2 h override
+          - conditions:
+              - condition: template
+                value_template: "{{ pos >= 0 and (pos - cmd) | abs > 2 }}"
+            sequence:
+              - action: timer.start
+                target: { entity_id: "{{ b.timer }}" }
+          # Put back where automation wants it -> cancel the override (Node-RED "reset")
+          - conditions:
+              - condition: template
+                value_template: "{{ (pos - cmd) | abs <= 2 and is_state(b.timer, 'active') }}"
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: "{{ b.timer }}" }
+
+  # ---------------------------------------------------------------- Off - Summer timed mode
+  - id: blinds_summer_timed
+    alias: Blinds - summer timed open/close
+    mode: queued
+    triggers:
+      - trigger: time
+        at: input_datetime.summer_close_time
+        id: close
+      - trigger: time
+        at: input_datetime.summer_open_time
+        id: open
+    conditions:
+      - condition: state
+        entity_id: input_boolean.blinds_climate_live
+        state: "on"
+      - condition: state
+        entity_id: input_select.blind_mode
+        state: Off - Summer
+    variables:
+      position: "{{ 0 if trigger.id == 'close' else 100 }}"
+      blinds:
+        - { cover: cover.bedroom_left_blind, cmd: input_number.bedroom_left_blind_commanded }
+        - { cover: cover.bedroom_right_blind, cmd: input_number.bedroom_right_blind_commanded }
+        - { cover: cover.left_shade, cmd: input_number.living_room_left_blind_commanded }
+        - { cover: cover.right_shade, cmd: input_number.living_room_right_blind_commanded }
+    actions:
+      - repeat:
+          for_each: "{{ blinds }}"
+          sequence:
+            - action: script.blind_set_position
+              data:
+                cover: "{{ repeat.item.cover }}"
+                commanded: "{{ repeat.item.cmd }}"
+                position: "{{ position }}"

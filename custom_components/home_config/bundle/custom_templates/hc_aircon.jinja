@@ -1,0 +1,79 @@
+{#-
+  Works out what an aircon should be doing right now.
+  Returns JSON: {"hvac": "heat" | "cool" | "off" | "none", "temp": <number or null>, "reason": "..."}
+  "none" = leave the aircon alone (season Off, or vacation mode is in charge).
+
+  Each aircon (ac = 'living' or 'bedroom') has one mode per season:
+    input_select.<ac>_aircon_winter_mode / <ac>_aircon_summer_mode = Automatic | Timer | Off
+  See packages/hc_climate.yaml for what each mode does.
+-#}
+{%- macro _between(start, end) -%}
+  {%- set t = now().strftime('%H:%M:%S') -%}
+  {%- if start == end -%}true
+  {%- elif start < end -%}{{ (start <= t < end) | lower }}
+  {%- else -%}{{ (t >= start or t < end) | lower }}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro season() -%}
+  {%- set s = states('input_select.aircon_season') -%}
+  {%- if s in ['Winter', 'Summer', 'Off'] -%}{{ s }}
+  {%- else -%}
+    {%- set b = states('input_select.blind_mode') -%}
+    {{- 'Winter' if b == 'Winter' else ('Off' if b in ['Off', 'unknown', 'unavailable'] else 'Summer') -}}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro aircon_plan(ac) -%}
+  {%- set h = {
+      'living':  {'winter_temp': 'input_number.pantry_winter_temp',
+                  'day_on': 'input_boolean.pantry_day_time_on_off',   'day_temp': 'input_number.pantry_day_time_temp',
+                  'night_on': 'input_boolean.pantry_night_time_on_off', 'night_temp': 'input_number.pantry_night_time_temp'},
+      'bedroom': {'winter_temp': 'input_number.winter_temp',
+                  'day_on': 'input_boolean.daytime_on_off',           'day_temp': 'input_number.daytime_temp',
+                  'night_on': 'input_boolean.night_time_on_off',      'night_temp': 'input_number.night_time_temp'}
+    }[ac] -%}
+  {%- set p = 'input_datetime.' ~ ac ~ '_aircon_' -%}
+  {%- set s = season() -%}
+  {%- set mode = states('input_select.' ~ ac ~ '_aircon_' ~ (s | lower) ~ '_mode') -%}
+  {#- Summer day = while the summer blinds are closed (close time -> open time) -#}
+  {%- set period = 'day' if _between(states('input_datetime.summer_close_time'),
+                                     states('input_datetime.summer_open_time')) == 'true' else 'night' -%}
+  {%- if is_state('input_boolean.vacation_mode', 'on') -%}
+    {%- set r = ('none', none, 'Vacation mode') -%}
+  {%- elif s == 'Off' -%}
+    {%- set r = ('none', none, 'Season off') -%}
+  {%- elif mode == 'Off' -%}
+    {%- set r = ('off', none, s ~ ': off') -%}
+  {%- elif mode == 'Timer' -%}
+    {%- if _between(states(p ~ (s | lower) ~ '_on_time'), states(p ~ (s | lower) ~ '_off_time')) == 'true' -%}
+      {%- if s == 'Winter' -%}
+        {%- set r = ('heat', states(h.winter_temp) | float(22), 'Winter: timer on') -%}
+      {%- else -%}
+        {%- set r = ('cool', states(h[period ~ '_temp']) | float(26), 'Summer: timer on (' ~ period ~ ' temp)') -%}
+      {%- endif -%}
+    {%- else -%}
+      {%- set r = ('off', none, s ~ ': timer off') -%}
+    {%- endif -%}
+  {%- elif s == 'Winter' -%}
+    {#- Automatic winter: heat while the living-room left blind is closed (no useful sun) -#}
+    {#- Use what the blind plan wants (works in dry run too). While a manual override
+        holds the blind, the plan has no target, so fall back to the last commanded position. -#}
+    {%- set bt = state_attr('sensor.living_room_left_blind_plan', 'target') -%}
+    {%- if states('input_select.blind_mode') != 'Winter' -%}
+      {%- set r = ('off', none, 'Winter automatic needs blind mode Winter') -%}
+    {%- elif (bt if bt is number else states('input_number.living_room_left_blind_commanded') | int(100)) == 0 -%}
+      {%- set r = ('heat', states(h.winter_temp) | float(22), 'Winter: no sun, heating') -%}
+    {%- else -%}
+      {%- set r = ('off', none, 'Winter: sun is in') -%}
+    {%- endif -%}
+  {%- else -%}
+    {#- Automatic summer: day / night periods, each with its own on/off + temperature -#}
+    {%- if is_state(h[period ~ '_on'], 'on') -%}
+      {%- set r = ('cool', states(h[period ~ '_temp']) | float(26), 'Summer: ' ~ period) -%}
+    {%- else -%}
+      {%- set r = ('off', none, 'Summer: ' ~ period ~ ' off') -%}
+    {%- endif -%}
+  {%- endif -%}
+  {{- {'hvac': r[0], 'temp': r[1], 'reason': r[2]} | to_json -}}
+{%- endmacro -%}

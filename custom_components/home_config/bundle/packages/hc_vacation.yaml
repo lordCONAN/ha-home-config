@@ -1,0 +1,382 @@
+# Vacation / away mode with pre-heat before you get back
+#
+# How to use:
+#   1. Set input_datetime.vacation_return to when you expect to walk in the door.
+#   2. Turn on input_boolean.vacation_mode, or tap "Turn on vacation mode" on the phone
+#      prompt that appears after you've both been away from home for 24 h.
+#   If you come back early, pre-heat starts by itself when either phone is within 30 km
+#   of home. You can also move the return time forward, or run script.vacation_preheat.
+#
+# While away:
+#   - All normal aircon automations are skipped (they check vacation_mode).
+#   - Both aircons are off. Frost protection only: if the living room OR the bedroom drops
+#     below input_number.vacation_frost_temp, the living-room (pantry) aircon heats at its
+#     16 °C minimum until both rooms are 2 °C above that. The bedroom aircon never heats.
+#   - Blinds keep running in whatever mode they're in. In Winter mode they open while the
+#     sun is in the windows and close otherwise, which keeps more free heat in the house.
+#
+# Pre-heat:
+#   - Start time = return time - lead time.
+#     Lead time = (living-room target - living-room temp) / warm-up rate + 1 h buffer,
+#     clamped to 2-12 h.
+#   - Only the living room is heated, to input_number.pantry_winter_temp. The bedroom is
+#     left to warm through from it (you prefer it cool).
+#   - The warm-up rate starts at 1.5 °C/h, which is a guess: there's no history yet of
+#     heating the house from cold. After each pre-heat the measured rate is blended into
+#     input_number.vacation_warmup_rate, so the start time gets more accurate each trip.
+#   - Summer: if the living room is above 28 °C it pre-cools to
+#     input_number.pantry_day_time_temp instead. The bedroom is pre-cooled (to
+#     input_number.night_time_temp) only if it's above 28 °C AND you're due back between
+#     18:00 and 06:00, since you only run it at night.
+#
+# Dry run: until input_boolean.blinds_climate_live is on, vacation mode never touches the
+# aircons. Pre-heat still works out its timing and sends its notification (marked dry run).
+#
+# Vacation mode turns itself off when either of you gets home. Normal automations then
+# take over. If nobody is home 6 h after the return time, it falls back to frost
+# protection and sends a notification.
+
+input_boolean:
+  vacation_mode:
+    name: Vacation mode
+    icon: mdi:airplane
+  vacation_preheating:
+    name: Vacation pre-heat running
+    icon: mdi:radiator
+
+input_datetime:
+  vacation_return:
+    name: Vacation - expected return
+    has_date: true
+    has_time: true
+  vacation_preheat_started:
+    name: Vacation - pre-heat started at
+    has_date: true
+    has_time: true
+
+input_number:
+  vacation_frost_temp:
+    name: Vacation - frost protection below
+    min: 5
+    max: 15
+    step: 0.5
+    initial: 10
+    unit_of_measurement: °C
+  vacation_warmup_rate:
+    name: Vacation - learned warm-up rate
+    min: 0.3
+    max: 5
+    step: 0.05
+    unit_of_measurement: °C/h
+    mode: box
+  vacation_preheat_start_temp:
+    name: Vacation - temperature when pre-heat started
+    min: -10
+    max: 40
+    step: 0.1
+    unit_of_measurement: °C
+    mode: box
+
+template:
+  - sensor:
+      - name: Vacation pre-heat lead time
+        unique_id: vacation_preheat_lead_time
+        unit_of_measurement: h
+        icon: mdi:timer-sand
+        state: >-
+          {% set rate = states('input_number.vacation_warmup_rate') | float(1.5) %}
+          {% set rate = 1.5 if rate < 0.3 else rate %}
+          {# Living room only: heating gap in winter, cooling gap in summer #}
+          {% set living = states('sensor.living_room_temperature_humidity_temperature') | float(15) %}
+          {% set heat_gap = states('input_number.pantry_winter_temp') | float(22) - living %}
+          {% set cool_gap = (living - states('input_number.pantry_day_time_temp') | float(26)) if living > 28 else 0 %}
+          {% set gap = [heat_gap, cool_gap, 0] | max %}
+          {{ ([2, [gap / rate + 1, 12] | min] | max) | round(1) }}
+      - name: Vacation pre-heat start
+        unique_id: vacation_preheat_start
+        device_class: timestamp
+        icon: mdi:clock-start
+        availability: >-
+          {{ is_state('input_boolean.vacation_mode', 'on')
+             and states('input_datetime.vacation_return') not in ['unknown', 'unavailable'] }}
+        state: >-
+          {% set ret = as_datetime(states('input_datetime.vacation_return')) | as_local %}
+          {{ (ret - timedelta(hours=states('sensor.vacation_pre_heat_lead_time') | float(6))).isoformat() }}
+
+script:
+  vacation_preheat:
+    alias: Vacation - start pre-heat / pre-cool
+    mode: single
+    sequence:
+      - condition: state
+        entity_id: input_boolean.vacation_preheating
+        state: "off"
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.vacation_preheating }
+      - action: input_datetime.set_datetime
+        target: { entity_id: input_datetime.vacation_preheat_started }
+        data: { datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}" }
+      - action: input_number.set_value
+        target: { entity_id: input_number.vacation_preheat_start_temp }
+        data:
+          value: "{{ states('sensor.living_room_temperature_humidity_temperature') | float(15) }}"
+      - variables:
+          living: "{{ states('sensor.living_room_temperature_humidity_temperature') | float(20) }}"
+          bedroom: "{{ states('sensor.bedroom_temperature_humidity_temperature') | float(20) }}"
+          heat_to: "{{ states('input_number.pantry_winter_temp') | float(22) }}"
+          cool_to: "{{ states('input_number.pantry_day_time_temp') | float(26) }}"
+          ret_hour: "{{ (as_datetime(states('input_datetime.vacation_return')) | as_local).hour }}"
+          night_return: "{{ ret_hour >= 18 or ret_hour < 6 }}"
+          action_word: "{{ 'Pre-heating' if living < heat_to - 1 else ('Pre-cooling' if living > 28 else 'Checking') }}"
+      # Dry run: work everything out and notify, but don't touch the aircons.
+      - if:
+          - condition: template
+            value_template: "{{ is_state('input_boolean.blinds_climate_live', 'on') }}"
+        then:
+          # Living room (pantry aircon) is the only room that's heated.
+          - choose:
+              - conditions: "{{ living < heat_to - 1 }}"
+                sequence:
+                  - action: climate.set_hvac_mode
+                    target: { entity_id: climate.pantry_air_conditioner }
+                    data: { hvac_mode: heat }
+                  - action: climate.set_temperature
+                    target: { entity_id: climate.pantry_air_conditioner }
+                    data: { temperature: "{{ heat_to }}" }
+              - conditions: "{{ living > 28 }}"
+                sequence:
+                  - action: climate.set_hvac_mode
+                    target: { entity_id: climate.pantry_air_conditioner }
+                    data: { hvac_mode: cool }
+                  - action: climate.set_temperature
+                    target: { entity_id: climate.pantry_air_conditioner }
+                    data: { temperature: "{{ cool_to }}" }
+          # Bedroom: never heated. Pre-cooled only if hot and you're back in the evening/night,
+          # matching how you use it in summer (night only).
+          - if:
+              - condition: template
+                value_template: "{{ bedroom > 28 and night_return }}"
+            then:
+              - action: climate.set_hvac_mode
+                target: { entity_id: climate.bedroom_airconditioner }
+                data: { hvac_mode: cool }
+              - action: climate.set_temperature
+                target: { entity_id: climate.bedroom_airconditioner }
+                data: { temperature: "{{ states('input_number.night_time_temp') | float(26) }}" }
+      - action: ${person_1_notify}
+        data:
+          message: >-
+            {{ '' if is_state('input_boolean.blinds_climate_live', 'on') else '[Dry run, aircons not touched] ' }}{{ action_word }} the house for your return
+            (living room {{ living }} °C, bedroom {{ bedroom }} °C).
+
+automation:
+  # ---------------------------------------------------------------- on / off
+  - id: vacation_mode_on
+    alias: Vacation - mode turned on
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.vacation_mode
+        to: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.vacation_preheating }
+      - if:
+          - condition: state
+            entity_id: input_boolean.blinds_climate_live
+            state: "on"
+        then:
+          - action: climate.turn_off
+            target:
+              entity_id:
+                - climate.pantry_air_conditioner
+                - climate.bedroom_airconditioner
+      - if:
+          - condition: template
+            value_template: "{{ states('input_datetime.vacation_return') in ['unknown', 'unavailable'] or as_datetime(states('input_datetime.vacation_return')) | as_local < now() }}"
+        then:
+          - action: ${person_1_notify}
+            data:
+              message: Vacation mode is on, but no future return time is set, so the house won't be pre-heated. Set "Vacation - expected return".
+
+  - id: vacation_mode_off_on_arrival
+    alias: Vacation - someone got home
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: [${person_1}, ${person_2}]
+        to: home
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: "on"
+    actions:
+      # Learn the warm-up rate from this pre-heat (living room)
+      - if:
+          - condition: state
+            entity_id: input_boolean.vacation_preheating
+            state: "on"
+        then:
+          - variables:
+              hours: >-
+                {{ (now() - (as_datetime(states('input_datetime.vacation_preheat_started')) | as_local)).total_seconds() / 3600 }}
+              rise: >-
+                {{ states('sensor.living_room_temperature_humidity_temperature') | float(0)
+                   - states('input_number.vacation_preheat_start_temp') | float(0) }}
+          - if:
+              - condition: template
+                value_template: "{{ hours > 1 and rise > 1 }}"
+            then:
+              - action: input_number.set_value
+                target: { entity_id: input_number.vacation_warmup_rate }
+                data:
+                  value: >-
+                    {% set old = states('input_number.vacation_warmup_rate') | float(0) %}
+                    {% set new = rise / hours %}
+                    {{ ((new if old < 0.3 else (old + new) / 2)) | round(2) }}
+      - action: input_boolean.turn_off
+        target:
+          entity_id:
+            - input_boolean.vacation_mode
+            - input_boolean.vacation_preheating
+
+  # ---------------------------------------------------------------- pre-heat triggers
+  - id: vacation_preheat_scheduled
+    alias: Vacation - pre-heat at calculated start time
+    mode: single
+    triggers:
+      - trigger: time
+        at: sensor.vacation_pre_heat_start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: "on"
+    actions:
+      - action: script.vacation_preheat
+
+  - id: vacation_return_overdue
+    alias: Vacation - nobody home 6 h after return time
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: /30
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_preheating
+        state: "on"
+      - condition: template
+        value_template: >-
+          {{ now() > (as_datetime(states('input_datetime.vacation_return')) | as_local) + timedelta(hours=6) }}
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.vacation_preheating }
+      - if:
+          - condition: state
+            entity_id: input_boolean.blinds_climate_live
+            state: "on"
+        then:
+          - action: climate.turn_off
+            target:
+              entity_id:
+                - climate.pantry_air_conditioner
+                - climate.bedroom_airconditioner
+      - action: ${person_1_notify}
+        data:
+          message: >-
+            You weren't home 6 h after the vacation return time, so pre-heating has stopped
+            (frost protection still on). Update "Vacation - expected return" to pre-heat again.
+
+  - id: vacation_preheat_early_return
+    alias: Vacation - pre-heat on early return (within 30 km)
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ (distance('${person_1_tracker}') or 9999) < 30
+             or (distance('${person_2_tracker}') or 9999) < 30 }}
+        for: { minutes: 5 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: "on"
+    actions:
+      - action: script.vacation_preheat
+
+  # ---------------------------------------------------------------- frost protection
+  - id: vacation_frost_protection
+    alias: Vacation - frost protection
+    mode: queued
+    triggers:
+      - trigger: time_pattern
+        minutes: /15
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.vacation_preheating
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.blinds_climate_live
+        state: "on"
+    # Only the living-room (pantry) aircon heats. It comes on if EITHER room drops below
+    # the frost temperature, since the bedroom is warmed through from the living area.
+    variables:
+      frost: "{{ states('input_number.vacation_frost_temp') | float(10) }}"
+      coldest: >-
+        {{ [states('sensor.living_room_temperature_humidity_temperature') | float(99),
+            states('sensor.bedroom_temperature_humidity_temperature') | float(99)] | min }}
+    actions:
+      - choose:
+          - conditions: "{{ coldest < frost and is_state('climate.pantry_air_conditioner', 'off') }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target: { entity_id: climate.pantry_air_conditioner }
+                data: { hvac_mode: heat }
+              - action: climate.set_temperature
+                target: { entity_id: climate.pantry_air_conditioner }
+                data: { temperature: 16 }
+          - conditions: "{{ coldest >= frost + 2 and is_state('climate.pantry_air_conditioner', 'heat') }}"
+            sequence:
+              - action: climate.turn_off
+                target: { entity_id: climate.pantry_air_conditioner }
+
+  # ---------------------------------------------------------------- suggest vacation mode
+  - id: vacation_suggest
+    alias: Vacation - suggest turning it on
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: [${person_1}, ${person_2}]
+        from: home
+        for: { hours: 24 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: "off"
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: ${person_1}
+            state: home
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: ${person_2}
+            state: home
+    actions:
+      - action: ${person_1_notify}
+        data:
+          message: You've both been away for 24 h. Turn on vacation mode (heating off, pre-heat before you return)?
+          data:
+            actions:
+              - action: VACATION_ON
+                title: Turn on vacation mode
+      - wait_for_trigger:
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data: { action: VACATION_ON }
+        timeout: { hours: 12 }
+        continue_on_timeout: false
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.vacation_mode }

@@ -1,0 +1,199 @@
+# Replaces Node-RED tab: "Washing Machine Notification"
+#
+# Behaviour (same as the flow):
+#   - Machine starts -> marked running. Machine finishes -> wait 5 min.
+#     Opening the washer door, or the machine starting again, cancels everything.
+#   - Then: Alexa announcement on the Echo Show, and a phone notification to whoever is home.
+#   - Anyone who is out gets notified when they get home, but only if the other
+#     person still isn't home (otherwise they presumably dealt with it).
+#   - Opening the door cancels any of those pending "when you get home" notifications.
+#
+# How "started" / "finished" is detected (input_select.washer_finish_detection):
+#   WashData - binary_sensor.washing_machine_running from the WashData integration. It
+#              has learned your programs from the plug's power, so a soak or pause in the
+#              middle of a cycle doesn't count as finished. (default)
+#   Power    - the Node-RED way: plug above 8 W for 2 min = started, below 8 W for 2 min
+#              = finished.
+#   Whichever you pick, "Washer - log detections" writes both detectors' start / finish
+#   times to the logbook, so you can compare them on the dry-run dashboard.
+#
+# Dry run: until input_boolean.washer_live is on (packages/hc_dry_run.yaml), nothing is
+# announced or sent. Each notification is written to the logbook as "would send ..."
+# instead. Node-RED keeps sending the real ones.
+#
+# mode: restart is what does the cancelling: any new trigger (door / started) that passes
+# the condition kills the running instance, exactly like the Node-RED "reset" messages did.
+# Triggers from the detector you're NOT using fail the condition, so they cancel nothing.
+
+input_boolean:
+  washing_machine_running:
+    name: Washing machine running
+    icon: mdi:washing-machine
+
+input_select:
+  washer_finish_detection:
+    name: Washing machine - detect start / finish with
+    icon: mdi:washing-machine-alert
+    options: [WashData, Power]
+
+automation:
+  - id: washing_machine_done_notification
+    alias: Washing machine - done notification
+    description: Migrated from Node-RED "Washing Machine Notification"
+    mode: restart
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.washing_machine_power_plug_power
+        above: 8
+        for: { minutes: 2 }
+        id: power_started
+      - trigger: numeric_state
+        entity_id: sensor.washing_machine_power_plug_power
+        below: 8
+        for: { minutes: 2 }
+        id: power_finished
+      - trigger: state
+        entity_id: binary_sensor.washing_machine_running
+        from: "off"
+        to: "on"
+        id: washdata_started
+      - trigger: state
+        entity_id: binary_sensor.washing_machine_running
+        from: "on"
+        to: "off"
+        id: washdata_finished
+      - trigger: state
+        entity_id: binary_sensor.washing_machine_door_sensor_contact
+        to: "on"
+        id: door
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set mode = states('input_select.washer_finish_detection') %}
+          {{ trigger.id == 'door'
+             or (trigger.id.startswith('power_') and mode == 'Power')
+             or (trigger.id.startswith('washdata_') and mode != 'Power') }}
+    variables:
+      live: input_boolean.washer_live
+    actions:
+      - choose:
+          - conditions: "{{ trigger.id.endswith('_started') }}"
+            sequence:
+              - action: input_boolean.turn_on
+                target: { entity_id: input_boolean.washing_machine_running }
+
+          - conditions: "{{ trigger.id == 'door' }}"
+            sequence:
+              # Restart mode has already cancelled any pending wait/notification.
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.washing_machine_running }
+
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id.endswith('_finished') }}"
+              - condition: state
+                entity_id: input_boolean.washing_machine_running
+                state: "on"
+              # WashData: a cycle you stopped yourself isn't "done"
+              - condition: template
+                value_template: >-
+                  {{ trigger.id != 'washdata_finished'
+                     or states('sensor.washing_machine_state') not in ['interrupted', 'force_stopped'] }}
+            sequence:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.washing_machine_running }
+              - delay: { minutes: 5 }
+              - variables:
+                  # WashData's last-cycle sensor says which program it was and how long it took
+                  program: "{{ state_attr('sensor.laundry_washing_machine_last_cycle_duration', 'program') }}"
+                  minutes: "{{ states('sensor.laundry_washing_machine_last_cycle_duration') }}"
+                  phone_message: >-
+                    The washing is done{{ ' (' ~ program ~ ', ' ~ minutes ~ ' min)'
+                      if program not in [none, '', 'unknown', 'off', 'none'] and minutes | is_number else '' }}
+              - action: script.dry_run_notify
+                data:
+                  live: "{{ live }}"
+                  service: ${announce_notify}
+                  message: The washing is done
+                  data: { type: announce }
+              - parallel:
+                  # --- Person 1 ---
+                  - sequence:
+                      - if:
+                          - condition: state
+                            entity_id: ${person_1}
+                            state: home
+                        then:
+                          - action: script.dry_run_notify
+                            data: { live: "{{ live }}", service: ${person_1_notify}, message: "{{ phone_message }}" }
+                        else:
+                          - wait_for_trigger:
+                              - trigger: state
+                                entity_id: ${person_1}
+                                to: home
+                          - condition: not
+                            conditions:
+                              - condition: state
+                                entity_id: ${person_2}
+                                state: home
+                          - action: script.dry_run_notify
+                            data: { live: "{{ live }}", service: ${person_1_notify}, message: "{{ phone_message }}" }
+                  # --- Person 2 ---
+                  - sequence:
+                      - if:
+                          - condition: state
+                            entity_id: ${person_2}
+                            state: home
+                        then:
+                          - action: script.dry_run_notify
+                            data: { live: "{{ live }}", service: ${person_2_notify}, message: "{{ phone_message }}" }
+                        else:
+                          - wait_for_trigger:
+                              - trigger: state
+                                entity_id: ${person_2}
+                                to: home
+                          - condition: not
+                            conditions:
+                              - condition: state
+                                entity_id: ${person_1}
+                                state: home
+                          - action: script.dry_run_notify
+                            data: { live: "{{ live }}", service: ${person_2_notify}, message: "{{ phone_message }}" }
+
+  # Logs both detectors to the logbook, whichever one is in use, so you can see which
+  # one matches reality better. Harmless to keep after going live.
+  - id: washing_machine_log_detections
+    alias: Washer - log detections
+    mode: queued
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.washing_machine_power_plug_power
+        above: 8
+        for: { minutes: 2 }
+        id: Power detection - started
+      - trigger: numeric_state
+        entity_id: sensor.washing_machine_power_plug_power
+        below: 8
+        for: { minutes: 2 }
+        id: Power detection - finished
+      - trigger: state
+        entity_id: binary_sensor.washing_machine_running
+        from: "off"
+        to: "on"
+        id: WashData - started
+      - trigger: state
+        entity_id: binary_sensor.washing_machine_running
+        from: "on"
+        to: "off"
+        id: WashData - finished
+    actions:
+      - action: logbook.log
+        data:
+          name: Washer
+          entity_id: input_boolean.washer_live
+          message: >-
+            {{ trigger.id }}
+            {%- if trigger.id.startswith('WashData') %} (state {{ states('sensor.washing_machine_state') }},
+            program {{ states('sensor.washing_machine_program') }}){% endif %}
+            {%- if trigger.id == 'Power detection - finished' and is_state('binary_sensor.washing_machine_running', 'on') %}
+            - but WashData says it's still running{% endif %}

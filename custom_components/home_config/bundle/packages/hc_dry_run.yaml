@@ -1,0 +1,141 @@
+# Dry run for the new automations. Each group has its own live switch, so you can move
+# them over from Node-RED one at a time:
+#   input_boolean.blinds_climate_live - blinds, aircons, vacation mode
+#   input_boolean.washer_live         - washing machine notifications
+#   input_boolean.mail_live           - porch lights and mail / parcel notifications
+# All are off (= dry run) on first install.
+#
+# Washer and mail in dry run: no notification, announcement or porch light change is sent.
+# script.dry_run_notify / script.porch_wled write "would send ..." to the logbook instead,
+# against that group's live switch, so the dashboard's logbook cards show them.
+#
+# Blinds / aircons:
+# input_boolean.blinds_climate_live
+#   off (the default on first install) = DRY RUN. The plan sensors work out what every
+#       blind and aircon should be doing and why, but nothing is moved or switched.
+#       Node-RED stays in charge.
+#   on  = LIVE. The new automations take over. Turn the Node-RED Blind Automation tab off
+#       first, or both will fight over the blinds and aircons.
+#
+# The "differs" sensors below compare the plan with what the blinds and aircons are really
+# doing (i.e. what Node-RED or you did). They only turn on after a difference has lasted
+# 10 minutes, so blinds that are still moving and small timing differences don't count.
+# Use dashboards/dry_run.yaml to watch them.
+# Needs: custom_templates/hc_dry_run.jinja
+#
+# Once you've gone live and are happy, you can delete everything below "template:" in this
+# file. Keep the input_boolean: it's a handy kill switch.
+
+input_boolean:
+  blinds_climate_live:
+    name: New blind and aircon automations live
+    icon: mdi:robot
+  washer_live:
+    name: New washing machine automation live
+    icon: mdi:robot
+  mail_live:
+    name: New mail / porch automation live
+    icon: mdi:robot
+
+script:
+  dry_run_notify:
+    alias: Notify (or log it, in dry run)
+    mode: parallel
+    max: 20
+    fields:
+      live: { description: The group's live switch, example: input_boolean.washer_live }
+      service: { description: Notify action, example: ${person_1_notify} }
+      message: { example: The washing is done }
+      data: { description: Optional notification data }
+    sequence:
+      - if:
+          - condition: template
+            value_template: "{{ is_state(live, 'on') }}"
+        then:
+          - action: "{{ service }}"
+            data: >-
+              {{ {'message': message, 'data': data} if data is defined and data else {'message': message} }}
+        else:
+          - action: logbook.log
+            data:
+              name: Dry run
+              entity_id: "{{ live }}"
+              message: >-
+                would {{ 'clear notifications on' if message == 'clear_notification' else 'send' }}
+                {{ service | replace('notify.', '') }}{{ '' if message == 'clear_notification' else ': "' ~ message ~ '"' }}
+
+template:
+  - binary_sensor:
+      # ------------------------------------------------------------ blinds
+      - name: Dry run - bedroom left blind differs
+        unique_id: dry_run_bedroom_left_blind_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import blind_differs %}{{ blind_differs('sensor.bedroom_left_blind_plan', 'cover.bedroom_left_blind') }}"
+        attributes:
+          cover: cover.bedroom_left_blind
+          plan_sensor: sensor.bedroom_left_blind_plan
+          node_red_sensor: sensor.bedroom_left_blind_control_status
+      - name: Dry run - bedroom right blind differs
+        unique_id: dry_run_bedroom_right_blind_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import blind_differs %}{{ blind_differs('sensor.bedroom_right_blind_plan', 'cover.bedroom_right_blind') }}"
+        attributes:
+          cover: cover.bedroom_right_blind
+          plan_sensor: sensor.bedroom_right_blind_plan
+          node_red_sensor: sensor.bedroom_right_blind_control_status
+      - name: Dry run - living room left blind differs
+        unique_id: dry_run_living_room_left_blind_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import blind_differs %}{{ blind_differs('sensor.living_room_left_blind_plan', 'cover.left_shade') }}"
+        attributes:
+          cover: cover.left_shade
+          plan_sensor: sensor.living_room_left_blind_plan
+          node_red_sensor: sensor.living_room_left_blind_control_status
+      - name: Dry run - living room right blind differs
+        unique_id: dry_run_living_room_right_blind_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import blind_differs %}{{ blind_differs('sensor.living_room_right_blind_plan', 'cover.right_shade') }}"
+        attributes:
+          cover: cover.right_shade
+          plan_sensor: sensor.living_room_right_blind_plan
+          node_red_sensor: sensor.living_room_right_blind_control_status
+
+      # ------------------------------------------------------------ aircons
+      # Differs = the plan says heat/cool/off and the aircon is in another mode, or it's
+      # heating/cooling at a different set temperature. A plan of "none" (season off,
+      # vacation) never counts as different.
+      - name: Dry run - living room aircon differs
+        unique_id: dry_run_living_room_aircon_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import aircon_differs %}{{ aircon_differs('sensor.living_room_aircon_plan', 'climate.pantry_air_conditioner') }}"
+        attributes:
+          climate: climate.pantry_air_conditioner
+          plan_sensor: sensor.living_room_aircon_plan
+      - name: Dry run - bedroom aircon differs
+        unique_id: dry_run_bedroom_aircon_differs
+        device_class: problem
+        delay_on: { minutes: 10 }
+        state: "{% from 'hc_dry_run.jinja' import aircon_differs %}{{ aircon_differs('sensor.bedroom_aircon_plan', 'climate.bedroom_airconditioner') }}"
+        attributes:
+          climate: climate.bedroom_airconditioner
+          plan_sensor: sensor.bedroom_aircon_plan
+
+  - sensor:
+      - name: Dry run - differences
+        unique_id: dry_run_differences
+        icon: mdi:compare-horizontal
+        unit_of_measurement: devices
+        state_class: measurement
+        state: >-
+          {{ ['binary_sensor.dry_run_bedroom_left_blind_differs',
+              'binary_sensor.dry_run_bedroom_right_blind_differs',
+              'binary_sensor.dry_run_living_room_left_blind_differs',
+              'binary_sensor.dry_run_living_room_right_blind_differs',
+              'binary_sensor.dry_run_living_room_aircon_differs',
+              'binary_sensor.dry_run_bedroom_aircon_differs']
+             | select('is_state', 'on') | list | count }}

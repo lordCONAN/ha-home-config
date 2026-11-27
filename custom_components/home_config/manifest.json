@@ -1,0 +1,14 @@
+{
+  "domain": "home_config",
+  "name": "Home config",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "after_dependencies": ["cloud"],
+  "documentation": "https://github.com/lordCONAN/ha-home-config",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/lordCONAN/ha-home-config/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

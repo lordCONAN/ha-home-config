@@ -1,0 +1,17 @@
+{#- Used by packages/hc_dry_run.yaml: does the plan differ from what's really happening? -#}
+{%- macro blind_differs(plan_sensor, cover) -%}
+  {%- set t = state_attr(plan_sensor, 'target') -%}
+  {%- set p = state_attr(cover, 'current_position') -%}
+  {{- (t is number and p is number and (t - p) | abs > 2) | lower -}}
+{%- endmacro -%}
+
+{#- A plan of "none" (season off, vacation) never counts as different -#}
+{%- macro aircon_differs(plan_sensor, climate) -%}
+  {%- set plan = states(plan_sensor) -%}
+  {%- set now_mode = states(climate) -%}
+  {%- set pt = state_attr(plan_sensor, 'temperature') -%}
+  {%- set ct = state_attr(climate, 'temperature') -%}
+  {{- (plan in ['heat', 'cool', 'off'] and now_mode not in ['unknown', 'unavailable']
+       and (now_mode != plan
+            or (plan != 'off' and pt is number and ct is number and (pt - ct) | abs > 0.25))) | lower -}}
+{%- endmacro -%}

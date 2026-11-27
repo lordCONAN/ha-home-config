@@ -1,0 +1,75 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home config",
+        "description": "Your household's details. They're stored in Home Assistant only and filled into the installed automations; they're never part of the repo.",
+        "data": {
+          "person_1": "Person 1",
+          "person_1_notify": "Person 1 - phone notify action",
+          "person_1_tracker": "Person 1 - phone location",
+          "person_2": "Person 2",
+          "person_2_notify": "Person 2 - phone notify action",
+          "person_2_tracker": "Person 2 - phone location",
+          "announce_notify": "Washer announcement",
+          "announce_all_notify": "Delivery announcement",
+          "wled_host": "Porch WLED address",
+          "external_url": "Remote URL for notification links (optional)"
+        },
+        "data_description": {
+          "person_1": "Gets the vacation messages and washer / mail notifications.",
+          "person_1_notify": "e.g. notify.mobile_app_<phone>",
+          "person_1_tracker": "Device tracker used for the 30 km early-return check.",
+          "announce_notify": "Alexa notify action for 'The washing is done'.",
+          "announce_all_notify": "Alexa notify action for mail / parcel announcements (all speakers).",
+          "wled_host": "IP address or host name of the porch WLED controller.",
+          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Home config is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Home config",
+        "description": "Your household's details. They're stored in Home Assistant only and filled into the installed automations; they're never part of the repo.",
+        "data": {
+          "person_1": "Person 1",
+          "person_1_notify": "Person 1 - phone notify action",
+          "person_1_tracker": "Person 1 - phone location",
+          "person_2": "Person 2",
+          "person_2_notify": "Person 2 - phone notify action",
+          "person_2_tracker": "Person 2 - phone location",
+          "announce_notify": "Washer announcement",
+          "announce_all_notify": "Delivery announcement",
+          "wled_host": "Porch WLED address",
+          "external_url": "Remote URL for notification links (optional)"
+        },
+        "data_description": {
+          "person_1": "Gets the vacation messages and washer / mail notifications.",
+          "person_1_notify": "e.g. notify.mobile_app_<phone>",
+          "person_1_tracker": "Device tracker used for the 30 km early-return check.",
+          "announce_notify": "Alexa notify action for 'The washing is done'.",
+          "announce_all_notify": "Alexa notify action for mail / parcel announcements (all speakers).",
+          "wled_host": "IP address or host name of the porch WLED controller.",
+          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically."
+        }
+      }
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Home config: restart Home Assistant",
+      "description": "A new version of the Home config integration's code was downloaded. Its automations and templates are already applied, but the new code only runs after a restart."
+    }
+  },
+  "services": {
+    "apply": {
+      "name": "Apply now",
+      "description": "Re-check and re-apply the Home config files, even if nothing seems to have changed."
+    }
+  }
+}

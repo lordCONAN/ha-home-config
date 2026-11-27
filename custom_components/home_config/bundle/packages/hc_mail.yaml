@@ -1,0 +1,330 @@
+# Replaces Node-RED tab: "Mail Notification"
+#
+# Behaviour (same as the flow):
+#   - Frigate event (MQTT frigate/events) where someone enters the "porch" zone,
+#     handled once per Frigate event id:
+#       * WLED "person" lights on (warm white). Mail / parcel segments only light up
+#         if that box isn't already flagged as having something in it.
+#       * Lights go back off 3 min after the last porch event (retriggerable timer).
+#       * If the letterbox opens within 5 min -> wait 2 min (cancelled if the mail
+#         flag is reset) -> red blinking mail segments + "You've got mail!".
+#       * If the parcel box opens within 5 min -> clear existing delivery notifications,
+#         wait 2 min (cancelled if the parcel flag is reset) -> blue blinking parcel
+#         segments + "You've got a parcel!".
+#   - Notification: both iPhones (Frigate thumbnail, "View Clip" + "Clear Mail Status"
+#     buttons, tag "delivery"); Alexa announcement everywhere only 09:00-21:30.
+#   - Opening a box sets its flag (input_boolean) on, porch event or not.
+#   - Resetting a flag turns its lights off (mail reset also clears the phone notifications).
+#
+# Differences from the flow (deliberate):
+#   - The flow's rate limiter / RBE meant a letter AND a parcel in the same Frigate event
+#     only produced ONE notification. Here each gets its own.
+#   - The CLEAR_MAIL notification button is still handled by your existing
+#     "Mail Received" automation (it wasn't in Node-RED). Check it still resets the flags.
+#
+# Dry run: until input_boolean.mail_live is on (packages/hc_dry_run.yaml), nothing is sent
+# and the porch lights and mail / parcel flags aren't touched. Each of those is written to
+# the logbook as "would ..." instead. Node-RED keeps doing the real thing.
+
+input_text:
+  last_porch_event_id:
+    name: Last porch Frigate event id
+    max: 64
+
+timer:
+  porch_lights:
+    name: Porch delivery lights
+    duration: "00:03:00"
+
+rest_command:
+  wled_porch_state:
+    url: http://${wled_host}/json/state
+    method: PUT
+    content_type: application/json
+    payload: "{{ payload | to_json }}"
+
+script:
+  porch_wled:
+    alias: Porch WLED segments
+    mode: queued
+    fields:
+      scene:
+        description: mail_person | parcel_person | other_on | mail_alert | parcel_alert | mail_off | parcel_off | other_off
+        example: mail_alert
+    variables:
+      warm: [[255, 224, 160], [0, 0, 0], [0, 0, 0]]
+      scenes:
+        mail_person:
+          seg:
+            - { id: 0, start: 0, stop: 5, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+            - { id: 3, start: 75, stop: 85, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+        parcel_person:
+          seg:
+            - { id: 1, start: 5, stop: 10, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+            - { id: 2, start: 65, stop: 75, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+        other_on:
+          seg:
+            - { id: 4, start: 85, stop: 90, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+            - { id: 5, start: 10, stop: 65, on: true, bri: 255, col: "{{ warm }}", fx: 0 }
+        mail_alert:
+          seg:
+            - { id: 0, start: 0, stop: 5, on: true, bri: 255, col: [[255, 0, 0], [0, 0, 0], [255, 255, 255]], fx: 2, sx: 128, ix: 128 }
+            - { id: 3, start: 75, stop: 85, on: true, bri: 255, col: [[255, 0, 0], [0, 0, 0], [0, 0, 0]], fx: 2, sx: 128, ix: 128 }
+        parcel_alert:
+          seg:
+            - { id: 1, start: 5, stop: 10, on: true, bri: 255, col: [[0, 0, 255], [0, 0, 0], [0, 0, 0]], fx: 2, sx: 128, ix: 128 }
+            - { id: 2, start: 65, stop: 75, on: true, bri: 255, col: [[0, 0, 255], [0, 0, 0], [0, 0, 0]], fx: 2, sx: 128, ix: 128 }
+        mail_off:
+          seg: [{ id: 0, on: false }, { id: 3, on: false }]
+        parcel_off:
+          seg: [{ id: 1, on: false }, { id: 2, on: false }]
+        other_off:
+          seg: [{ id: 4, on: false }, { id: 5, on: false }]
+    sequence:
+      - if:
+          - condition: state
+            entity_id: input_boolean.mail_live
+            state: "on"
+        then:
+          - action: rest_command.wled_porch_state
+            data:
+              payload: "{{ scenes[scene] }}"
+        else:
+          - action: logbook.log
+            data:
+              name: Dry run
+              entity_id: input_boolean.mail_live
+              message: would set porch lights to {{ scene }}
+
+  delivery_notify:
+    alias: Delivery notification
+    mode: parallel
+    fields:
+      kind: { description: letter | parcel, example: letter }
+      event_id: { description: Frigate event id }
+    variables:
+      base_url: ${external_url}
+      message: >-
+        {{ {'letter': "You've got mail!", 'parcel': "You've got a parcel!"}.get(kind, 'Something was delivered') }}
+      push_data:
+        tag: delivery
+        image: "{{ base_url }}/api/frigate/notifications/{{ event_id }}/thumbnail.jpg"
+        actions:
+          - action: URI
+            title: View Clip
+            uri: "{{ base_url }}/api/frigate/notifications/{{ event_id }}/clip.mp4"
+          - action: CLEAR_MAIL
+            title: Clear Mail Status
+    sequence:
+      - action: script.dry_run_notify
+        data: { live: input_boolean.mail_live, service: ${person_1_notify}, message: "{{ message }}", data: "{{ push_data }}" }
+      - action: script.dry_run_notify
+        data: { live: input_boolean.mail_live, service: ${person_2_notify}, message: "{{ message }}", data: "{{ push_data }}" }
+      - if:
+          - condition: time
+            after: "09:00:00"
+            before: "21:30:00"
+        then:
+          - action: script.dry_run_notify
+            data:
+              live: input_boolean.mail_live
+              service: ${announce_all_notify}
+              message: "{{ message }}"
+              data: { type: announce }
+
+  delivery_clear_notifications:
+    alias: Clear delivery notifications
+    sequence:
+      - action: script.dry_run_notify
+        data: { live: input_boolean.mail_live, service: ${person_1_notify}, message: clear_notification, data: { tag: delivery } }
+      - action: script.dry_run_notify
+        data: { live: input_boolean.mail_live, service: ${person_2_notify}, message: clear_notification, data: { tag: delivery } }
+
+automation:
+  - id: porch_delivery_detection
+    alias: Delivery - porch person detected
+    description: Migrated from Node-RED "Mail Notification"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: mqtt
+        topic: frigate/events
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.payload_json is defined
+             and 'porch' in (trigger.payload_json.after.entered_zones | default([]))
+             and trigger.payload_json.after.id != states('input_text.last_porch_event_id') }}
+    variables:
+      event_id: "{{ trigger.payload_json.after.id }}"
+    actions:
+      - action: input_text.set_value
+        target: { entity_id: input_text.last_porch_event_id }
+        data: { value: "{{ event_id }}" }
+
+      # Person lights (the Node-RED "gates" = only if that box isn't flagged)
+      - action: script.porch_wled
+        data: { scene: other_on }
+      - if:
+          - condition: state
+            entity_id: input_boolean.mail_recieved
+            state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: mail_person }
+      - if:
+          - condition: state
+            entity_id: input_boolean.package_recieved
+            state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: parcel_person }
+      - action: timer.start
+        target: { entity_id: timer.porch_lights }
+
+      - parallel:
+          # --- Letterbox ---
+          - sequence:
+              - wait_template: "{{ is_state('binary_sensor.letterbox_sensor_contact', 'on') }}"
+                timeout: { minutes: 5 }
+                continue_on_timeout: false
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: input_boolean.mail_recieved
+                    to: "off"
+                timeout: { minutes: 2 }
+              - condition: template
+                value_template: "{{ wait.trigger is none }}"
+              - action: script.porch_wled
+                data: { scene: mail_alert }
+              - action: script.delivery_notify
+                data: { kind: letter, event_id: "{{ event_id }}" }
+          # --- Parcel box ---
+          - sequence:
+              - wait_template: "{{ is_state('binary_sensor.parcel_box_sensor_contact', 'on') }}"
+                timeout: { minutes: 5 }
+                continue_on_timeout: false
+              - action: script.delivery_clear_notifications
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: input_boolean.package_recieved
+                    to: "off"
+                timeout: { minutes: 2 }
+              - condition: template
+                value_template: "{{ wait.trigger is none }}"
+              - action: script.porch_wled
+                data: { scene: parcel_alert }
+              - action: script.delivery_notify
+                data: { kind: parcel, event_id: "{{ event_id }}" }
+
+  - id: porch_delivery_lights_off
+    alias: Delivery - porch lights off
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data: { entity_id: timer.porch_lights }
+    actions:
+      - action: script.porch_wled
+        data: { scene: other_off }
+      - if:
+          - condition: state
+            entity_id: input_boolean.mail_recieved
+            state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: mail_off }
+      - if:
+          - condition: state
+            entity_id: input_boolean.package_recieved
+            state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: parcel_off }
+
+  - id: delivery_box_opened
+    alias: Delivery - set flag when box opened
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.letterbox_sensor_contact
+        from: "off"
+        to: "on"
+        id: mail
+      - trigger: state
+        entity_id: binary_sensor.parcel_box_sensor_contact
+        from: "off"
+        to: "on"
+        id: parcel
+    variables:
+      flag: >-
+        {{ 'input_boolean.mail_recieved' if trigger.id == 'mail' else 'input_boolean.package_recieved' }}
+    actions:
+      # In dry run Node-RED still sets the flags, so only log it.
+      - if:
+          - condition: state
+            entity_id: input_boolean.mail_live
+            state: "on"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: "{{ flag }}" }
+        else:
+          - action: logbook.log
+            data:
+              name: Dry run
+              entity_id: input_boolean.mail_live
+              message: would turn on {{ flag }}
+
+  - id: delivery_flag_reset
+    alias: Delivery - flag reset
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.mail_recieved
+        to: "off"
+        id: mail
+      - trigger: state
+        entity_id: input_boolean.package_recieved
+        to: "off"
+        id: parcel
+      - trigger: homeassistant
+        event: start
+        id: startup
+    actions:
+      - action: script.porch_wled
+        data: { scene: other_off }
+      - if:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: mail
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: startup
+                  - condition: state
+                    entity_id: input_boolean.mail_recieved
+                    state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: mail_off }
+      - if:
+          - condition: trigger
+            id: mail
+        then:
+          - action: script.delivery_clear_notifications
+      - if:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: parcel
+              - condition: and
+                conditions:
+                  - condition: trigger
+                    id: startup
+                  - condition: state
+                    entity_id: input_boolean.package_recieved
+                    state: "off"
+        then:
+          - action: script.porch_wled
+            data: { scene: parcel_off }

@@ -1,0 +1,182 @@
+# Aircon control: living room (pantry aircon) and bedroom, set separately.
+# Needs: custom_templates/hc_aircon.jinja
+#
+# Season (input_select.aircon_season):
+#   Auto   - follows the blind mode: Winter -> Winter; Summer / Blackout / Off - Summer -> Summer;
+#            Off -> aircons left alone.
+#   Winter / Summer - force a season regardless of the blind mode.
+#   Off    - aircons left alone.
+#
+# Each aircon has ONE mode per season:
+#   input_select.<living|bedroom>_aircon_winter_mode / _summer_mode = Automatic | Timer | Off
+#
+#   WINTER (heats to living: input_number.pantry_winter_temp, bedroom: input_number.winter_temp)
+#     Automatic - heat while the living-room left blind is closed by the sun control (no
+#                 useful sun), off when it opens. Needs blind mode Winter.
+#     Timer     - heat between <ac>_aircon_winter_on_time and <ac>_aircon_winter_off_time.
+#     Off       - off.
+#
+#   SUMMER (cooling). "Day" = while the summer blinds are closed
+#   (input_datetime.summer_close_time -> summer_open_time), "night" = the rest.
+#     Automatic - day and night each have their own on/off + temperature:
+#                   living:  pantry_day_time_on_off / _temp, pantry_night_time_on_off / _temp
+#                   bedroom: daytime_on_off / daytime_temp,  night_time_on_off / night_time_temp
+#                 e.g. living 24/7 = day ON + night ON; bedroom nights only = day OFF + night ON.
+#     Timer     - cool between <ac>_aircon_summer_on_time and _summer_off_time, at the day or
+#                 night temperature depending on the time.
+#     Off       - off.
+#
+#   Timers can cross midnight (e.g. 21:00 -> 07:00). The same on and off time = all day.
+#
+# Defaults on first install: living room Automatic in both seasons; bedroom Off in winter
+# (you prefer it unheated) and Automatic in summer. To heat the bedroom, set
+# input_select.bedroom_aircon_winter_mode to Automatic or Timer.
+#
+# The aircon is only commanded when its plan changes (new period, setting changed, blinds
+# opened/closed), so if you change it by hand it stays like that until the next change.
+# Vacation mode takes over completely while it's on.
+#
+# Dry run: no aircon is commanded until input_boolean.blinds_climate_live is on
+# (packages/hc_dry_run.yaml). The plan sensors still show what would happen and why.
+#
+# The temperature and summer day/night helpers already exist in your HA (created in the UI).
+# The old winter on/off switches (pantry_winter_on_off, winter_on_off) are no longer used;
+# the winter mode replaces them.
+
+input_select:
+  aircon_season:
+    name: Aircon season
+    icon: mdi:sun-snowflake-variant
+    options: [Auto, Winter, Summer, "Off"]
+  # First option = default on first install
+  living_aircon_winter_mode:
+    name: Living room aircon - winter
+    icon: mdi:radiator
+    options: [Automatic, Timer, "Off"]
+  bedroom_aircon_winter_mode:
+    name: Bedroom aircon - winter
+    icon: mdi:radiator
+    options: ["Off", Automatic, Timer]
+  living_aircon_summer_mode:
+    name: Living room aircon - summer
+    icon: mdi:snowflake
+    options: [Automatic, Timer, "Off"]
+  bedroom_aircon_summer_mode:
+    name: Bedroom aircon - summer
+    icon: mdi:snowflake
+    options: [Automatic, Timer, "Off"]
+
+input_datetime:
+  living_aircon_winter_on_time:
+    name: Living room aircon - winter timer on
+    has_date: false
+    has_time: true
+  living_aircon_winter_off_time:
+    name: Living room aircon - winter timer off
+    has_date: false
+    has_time: true
+  living_aircon_summer_on_time:
+    name: Living room aircon - summer timer on
+    has_date: false
+    has_time: true
+  living_aircon_summer_off_time:
+    name: Living room aircon - summer timer off
+    has_date: false
+    has_time: true
+  bedroom_aircon_winter_on_time:
+    name: Bedroom aircon - winter timer on
+    has_date: false
+    has_time: true
+  bedroom_aircon_winter_off_time:
+    name: Bedroom aircon - winter timer off
+    has_date: false
+    has_time: true
+  bedroom_aircon_summer_on_time:
+    name: Bedroom aircon - summer timer on
+    has_date: false
+    has_time: true
+  bedroom_aircon_summer_off_time:
+    name: Bedroom aircon - summer timer off
+    has_date: false
+    has_time: true
+
+template:
+  - sensor:
+      - name: Living room aircon plan
+        unique_id: living_aircon_plan
+        icon: mdi:air-conditioner
+        state: >-
+          {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('living') | from_json).hvac }}
+        attributes:
+          temperature: >-
+            {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('living') | from_json).temp }}
+          reason: >-
+            {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('living') | from_json).reason }}
+          season: >-
+            {% from 'hc_aircon.jinja' import season %}{{ season() }}
+      - name: Bedroom aircon plan
+        unique_id: bedroom_aircon_plan
+        icon: mdi:air-conditioner
+        state: >-
+          {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('bedroom') | from_json).hvac }}
+        attributes:
+          temperature: >-
+            {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('bedroom') | from_json).temp }}
+          reason: >-
+            {% from 'hc_aircon.jinja' import aircon_plan %}{{ (aircon_plan('bedroom') | from_json).reason }}
+          season: >-
+            {% from 'hc_aircon.jinja' import season %}{{ season() }}
+
+automation:
+  - id: aircon_apply_plan
+    alias: Aircon - apply plan
+    description: Commands each aircon when its plan sensor changes (only when live, not in dry run)
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: [sensor.living_room_aircon_plan, sensor.bedroom_aircon_plan]
+        not_to: [unknown, unavailable]
+      - trigger: state
+        entity_id: [sensor.living_room_aircon_plan, sensor.bedroom_aircon_plan]
+        attribute: temperature
+      # Switching from dry run to live applies both plans straight away
+      - trigger: state
+        entity_id: input_boolean.blinds_climate_live
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.blinds_climate_live
+        state: "on"
+    variables:
+      climates:
+        sensor.living_room_aircon_plan: climate.pantry_air_conditioner
+        sensor.bedroom_aircon_plan: climate.bedroom_airconditioner
+      plans: >-
+        {{ climates.keys() | list if trigger.entity_id == 'input_boolean.blinds_climate_live'
+           else [trigger.entity_id] }}
+    actions:
+      - repeat:
+          for_each: "{{ plans }}"
+          sequence:
+            - variables:
+                climate: "{{ climates[repeat.item] }}"
+                hvac: "{{ states(repeat.item) }}"
+                temp: "{{ state_attr(repeat.item, 'temperature') }}"
+            - choose:
+                - conditions: "{{ hvac == 'off' }}"
+                  sequence:
+                    - action: climate.turn_off
+                      target: { entity_id: "{{ climate }}" }
+                - conditions: "{{ hvac in ['heat', 'cool'] }}"
+                  sequence:
+                    - action: climate.set_hvac_mode
+                      target: { entity_id: "{{ climate }}" }
+                      data: { hvac_mode: "{{ hvac }}" }
+                    - if:
+                        - condition: template
+                          value_template: "{{ temp is number }}"
+                      then:
+                        - action: climate.set_temperature
+                          target: { entity_id: "{{ climate }}" }
+                          data: { temperature: "{{ temp }}" }

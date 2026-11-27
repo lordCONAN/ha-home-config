@@ -1,0 +1,281 @@
+# Dry-run dashboard: what the new automations WOULD be doing, and why, next to what
+# Node-RED is really doing. Three pages: Blinds & aircon, Washing machine, Mail.
+#
+# Installed by the Home config integration as /config/home_config/hc_dry_run.yaml.
+# Load it as a YAML dashboard (see the repo README), so it updates with each release.
+
+title: Dry run
+views:
+  - title: Blinds & aircon
+    path: blinds-aircon
+    icon: mdi:blinds
+    type: sections
+    max_columns: 2
+    sections:
+      # ---------------------------------------------------------------- status
+      - type: grid
+        cards:
+          - type: markdown
+            grid_options: { columns: full }
+            content: |
+              {% set live = is_state('input_boolean.blinds_climate_live', 'on') %}
+              {% set n = states('sensor.dry_run_differences') | int(0) %}
+              ## {{ '🟢 LIVE – the new automations are in charge' if live
+                     else '🧪 Dry run – Node-RED is in charge, nothing is being moved' }}
+
+              {% if live %}Turn Node-RED's Blind Automation tab off if you haven't.{% else %}
+              **{{ n }}** of 6 devices currently differ from the new plan
+              (for at least 10 min).{% endif %}
+
+              Conditions now: blind mode **{{ states('input_select.blind_mode') }}**,
+              aircon season **{{ state_attr('sensor.living_room_aircon_plan', 'season') }}**,
+              sun azimuth **{{ state_attr('sun.sun', 'azimuth') | round(0) }}°**,
+              elevation **{{ state_attr('sun.sun', 'elevation') | round(1) }}°**,
+              cloud **{{ state_attr('weather.home', 'cloud_coverage') | round(0) }} %**,
+              living room **{{ states('sensor.living_room_temperature_humidity_temperature') }} °C**,
+              bedroom **{{ states('sensor.bedroom_temperature_humidity_temperature') }} °C**.
+
+      # ---------------------------------------------------------------- blinds
+      - type: grid
+        cards:
+          - type: heading
+            heading: Blinds
+          - type: markdown
+            grid_options: { columns: full }
+            content: |
+              {% set rows = [
+                ('Bedroom left', 'bedroom_left', 'cover.bedroom_left_blind'),
+                ('Bedroom right', 'bedroom_right', 'cover.bedroom_right_blind'),
+                ('Living left', 'living_room_left', 'cover.left_shade'),
+                ('Living right', 'living_room_right', 'cover.right_shade')] %}
+              | Blind | New plan | Would set | Actually | Node-RED says | |
+              |---|---|---|---|---|---|
+              {% for name, id, cover in rows -%}
+              {%- set t = state_attr('sensor.' ~ id ~ '_blind_plan', 'target') -%}
+              {%- set pos = state_attr(cover, 'current_position') -%}
+              {%- set d = is_state('binary_sensor.dry_run_' ~ id ~ '_blind_differs', 'on') -%}
+              | {{ name }} | {{ states('sensor.' ~ id ~ '_blind_plan') }} | {{ ('open' if t == 100 else 'closed' if t == 0 else t ~ ' %') if t is number else '– leave' }} | {{ pos }} % | {{ states('sensor.' ~ id ~ '_blind_control_status') }} | {{ '⚠️' if d else ('…' if t is number and (t - pos | int(0)) | abs > 2 else '✅') }} |
+              {% endfor %}
+
+              ✅ same · … different, but under 10 min (still moving?) · ⚠️ different for 10 min+
+              · "– leave" = the new logic wouldn't touch it (night hold, override, mode Off)
+
+      # ---------------------------------------------------------------- aircons
+      - type: grid
+        cards:
+          - type: heading
+            heading: Aircons
+          - type: markdown
+            grid_options: { columns: full }
+            content: |
+              {% set rows = [
+                ('Living room (pantry)', 'living_room', 'climate.pantry_air_conditioner', 'living'),
+                ('Bedroom', 'bedroom', 'climate.bedroom_airconditioner', 'bedroom')] %}
+              {% set season = state_attr('sensor.living_room_aircon_plan', 'season') %}
+              | Aircon | Mode setting | New plan | Why | Actually | |
+              |---|---|---|---|---|---|
+              {% for name, id, c, ac in rows -%}
+              {%- set plan = 'sensor.' ~ id ~ '_aircon_plan' -%}
+              {%- set p = states(plan) -%}
+              {%- set pt = state_attr(plan, 'temperature') -%}
+              {%- set ct = state_attr(c, 'temperature') -%}
+              {%- set d = is_state('binary_sensor.dry_run_' ~ id ~ '_aircon_differs', 'on') -%}
+              {%- set sel = 'input_select.' ~ ac ~ '_aircon_' ~ (season | lower) ~ '_mode' -%}
+              | {{ name }} | {{ states(sel) if season in ['Winter', 'Summer'] else '–' }} | {{ '– leave' if p == 'none' else p ~ (' ' ~ pt ~ ' °C' if pt is number else '') }} | {{ state_attr(plan, 'reason') }} | {{ states(c) ~ (' ' ~ ct ~ ' °C' if states(c) not in ['off', 'unavailable'] and ct is number else '') }} | {{ '⚠️' if d else ('–' if p == 'none' else '✅') }} |
+              {% endfor %}
+
+              Expected differences from Node-RED, by design: winter heating only follows the
+              blinds in blind mode **Winter**; the bedroom stays **Off** in winter unless you
+              change its mode; the new logic sets heat/cool directly.
+
+      # ---------------------------------------------------------------- settings
+      - type: grid
+        cards:
+          - type: heading
+            heading: Settings
+          - type: entities
+            grid_options: { columns: full }
+            entities:
+              - entity: input_select.blind_mode
+              - entity: input_select.aircon_season
+              - entity: input_select.living_aircon_winter_mode
+              - entity: input_select.bedroom_aircon_winter_mode
+              - entity: input_select.living_aircon_summer_mode
+              - entity: input_select.bedroom_aircon_summer_mode
+              - entity: input_boolean.vacation_mode
+              - type: divider
+              - entity: input_boolean.blinds_climate_live
+                name: Go live (turn Node-RED Blind Automation off first)
+
+      # ---------------------------------------------------------------- history
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Last 48 hours
+          - type: history-graph
+            title: Differences (Problem = differed for 10 min+)
+            hours_to_show: 48
+            grid_options: { columns: full }
+            entities:
+              - entity: binary_sensor.dry_run_bedroom_left_blind_differs
+                name: Bedroom left
+              - entity: binary_sensor.dry_run_bedroom_right_blind_differs
+                name: Bedroom right
+              - entity: binary_sensor.dry_run_living_room_left_blind_differs
+                name: Living left
+              - entity: binary_sensor.dry_run_living_room_right_blind_differs
+                name: Living right
+              - entity: binary_sensor.dry_run_living_room_aircon_differs
+                name: Living aircon
+              - entity: binary_sensor.dry_run_bedroom_aircon_differs
+                name: Bedroom aircon
+          - type: history-graph
+            title: New plan (reason) vs Node-RED status
+            hours_to_show: 48
+            grid_options: { columns: full }
+            entities:
+              - entity: sensor.living_room_left_blind_plan
+                name: Living left – new
+              - entity: sensor.living_room_left_blind_control_status
+                name: Living left – Node-RED
+              - entity: sensor.bedroom_left_blind_plan
+                name: Bedroom left – new
+              - entity: sensor.bedroom_left_blind_control_status
+                name: Bedroom left – Node-RED
+              - entity: sensor.living_room_aircon_plan
+                name: Living aircon – new plan
+              - entity: climate.pantry_air_conditioner
+                name: Living aircon – actual
+              - entity: sensor.bedroom_aircon_plan
+                name: Bedroom aircon – new plan
+              - entity: climate.bedroom_airconditioner
+                name: Bedroom aircon – actual
+          - type: history-graph
+            title: Blind positions
+            hours_to_show: 48
+            grid_options: { columns: full }
+            entities:
+              - entity: cover.bedroom_left_blind
+              - entity: cover.bedroom_right_blind
+              - entity: cover.left_shade
+              - entity: cover.right_shade
+
+  # ==================================================================== WASHING MACHINE
+  - title: Washing machine
+    path: washer
+    icon: mdi:washing-machine
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            grid_options: { columns: full }
+            content: |
+              {% set live = is_state('input_boolean.washer_live', 'on') %}
+              ## {{ '🟢 LIVE – the new automation sends the notifications' if live
+                     else '🧪 Dry run – Node-RED sends the notifications, the new one only logs them' }}
+
+              Detecting start / finish with **{{ states('input_select.washer_finish_detection') }}**.
+
+              | | Now |
+              |---|---|
+              | Plug power | {{ states('sensor.washing_machine_power_plug_power') }} W |
+              | WashData state | {{ states('sensor.washing_machine_state') }} |
+              | Program | {{ states('sensor.washing_machine_program') }} |
+              | Time remaining | {{ states('sensor.washing_machine_time_remaining') ~ ' min (' ~ states('sensor.washing_machine_progress') ~ ' %)' if states('sensor.washing_machine_time_remaining') | is_number else '–' }} |
+              | New automation thinks it's running | {{ states('input_boolean.washing_machine_running') }} |
+              | Door | {{ 'open' if is_state('binary_sensor.washing_machine_door_sensor_contact', 'on') else 'closed' }} |
+              | Last cycle | {{ state_attr('sensor.laundry_washing_machine_last_cycle_duration', 'program') }}, {{ states('sensor.laundry_washing_machine_last_cycle_duration') }} min, ended {{ as_timestamp(state_attr('sensor.laundry_washing_machine_last_cycle_duration', 'ended_at'), 0) | timestamp_custom('%a %H:%M') }} |
+
+              Compare the logbook with the notifications Node-RED actually sent you.
+      - type: grid
+        cards:
+          - type: heading
+            heading: Settings
+          - type: entities
+            grid_options: { columns: full }
+            entities:
+              - entity: input_select.washer_finish_detection
+              - type: divider
+              - entity: input_boolean.washer_live
+                name: Go live (turn Node-RED Washing Machine Notification off first)
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: What it did / would have done (7 days)
+          - type: logbook
+            grid_options: { columns: full }
+            hours_to_show: 168
+            entities:
+                - input_boolean.washer_live
+                - input_boolean.washing_machine_running
+          - type: history-graph
+            title: Power vs detection (48 h)
+            hours_to_show: 48
+            grid_options: { columns: full }
+            entities:
+              - entity: sensor.washing_machine_power_plug_power
+                name: Plug power
+              - entity: binary_sensor.washing_machine_running
+                name: WashData running
+              - entity: input_boolean.washing_machine_running
+                name: New automation running
+              - entity: binary_sensor.washing_machine_door_sensor_contact
+                name: Door
+
+  # ==================================================================== MAIL
+  - title: Mail
+    path: mail
+    icon: mdi:mailbox
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: markdown
+            grid_options: { columns: full }
+            content: |
+              {% set live = is_state('input_boolean.mail_live', 'on') %}
+              ## {{ '🟢 LIVE – the new automation runs the porch lights and notifications' if live
+                     else '🧪 Dry run – Node-RED is in charge, the new one only logs what it would do' }}
+
+              | | Now |
+              |---|---|
+              | Mail flag | {{ states('input_boolean.mail_recieved') }} |
+              | Parcel flag | {{ states('input_boolean.package_recieved') }} |
+              | Letterbox | {{ states('binary_sensor.letterbox_sensor_contact') }} (battery {{ states('sensor.letterbox_sensor_battery') }} %) |
+              | Parcel box | {{ states('binary_sensor.parcel_box_sensor_contact') }} (battery {{ states('sensor.parcel_box_sensor_battery') }} %) |
+              | Porch lights timer | {{ states('timer.porch_lights') }} |
+              | Last porch event seen | {{ states('input_text.last_porch_event_id') if states('input_text.last_porch_event_id') not in ['', 'unknown'] else '–' }} |
+
+              A delivery shows up in the logbook as: porch lights on → (box opened) →
+              2 min later the alert lights and "would send … You've got mail!".
+      - type: grid
+        cards:
+          - type: heading
+            heading: Settings
+          - type: entities
+            grid_options: { columns: full }
+            entities:
+              - entity: input_boolean.mail_recieved
+              - entity: input_boolean.package_recieved
+              - type: divider
+              - entity: input_boolean.mail_live
+                name: Go live (turn Node-RED Mail Notification off first)
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: What it did / would have done (7 days)
+          - type: logbook
+            grid_options: { columns: full }
+            hours_to_show: 168
+            entities:
+                - input_boolean.mail_live
+                - binary_sensor.letterbox_sensor_contact
+                - binary_sensor.parcel_box_sensor_contact
+                - input_boolean.mail_recieved
+                - input_boolean.package_recieved
