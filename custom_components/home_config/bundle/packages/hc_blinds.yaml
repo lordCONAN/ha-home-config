@@ -11,7 +11,9 @@
 #                    open at input_datetime.summer_open_time.
 #
 # Manual override: if a blind ends up somewhere other than where this package last put it,
-# it is left alone for 2 h (timer.*_override), then goes back to automatic.
+# it is left alone for 2 h (timer.*_override), then goes back to automatic. "Somewhere other"
+# means more than 5 points off, because some blinds settle a few % short (e.g. 3 % when
+# told to close).
 # That replaces the Node-RED user-id / call_service checks. Those checks were broken for
 # the bedroom blinds: they looked for cover.br_left_blind / cover.br_right_blind, which no
 # longer exist.
@@ -169,7 +171,7 @@ automation:
                 - condition: template
                   value_template: >-
                     {{ target is number and current is number
-                       and ((target - current) | abs > 2
+                       and ((target - current) | abs > 5
                             or (states(repeat.item.cmd) | int(-1)) != target) }}
               then:
                 - action: script.blind_set_position
@@ -212,14 +214,14 @@ automation:
           # Moved somewhere we didn't send it -> start (or restart) the 2 h override
           - conditions:
               - condition: template
-                value_template: "{{ pos >= 0 and (pos - cmd) | abs > 2 }}"
+                value_template: "{{ pos >= 0 and (pos - cmd) | abs > 5 }}"
             sequence:
               - action: timer.start
                 target: { entity_id: "{{ b.timer }}" }
           # Put back where automation wants it -> cancel the override (Node-RED "reset")
           - conditions:
               - condition: template
-                value_template: "{{ (pos - cmd) | abs <= 2 and is_state(b.timer, 'active') }}"
+                value_template: "{{ (pos - cmd) | abs <= 5 and is_state(b.timer, 'active') }}"
             sequence:
               - action: timer.cancel
                 target: { entity_id: "{{ b.timer }}" }

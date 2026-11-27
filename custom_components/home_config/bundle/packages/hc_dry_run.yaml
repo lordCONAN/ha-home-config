@@ -19,7 +19,7 @@
 #
 # The "differs" sensors below compare the plan with what the blinds and aircons are really
 # doing (i.e. what Node-RED or you did). They only turn on after a difference has lasted
-# 10 minutes, so blinds that are still moving and small timing differences don't count.
+# 10 minutes (blinds more than 5 points off), so blinds that are still moving and small timing differences don't count.
 # Use dashboards/dry_run.yaml to watch them.
 # Needs: custom_templates/hc_dry_run.jinja
 #
