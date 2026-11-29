@@ -14,7 +14,10 @@
           "announce_notify": "Washer announcement",
           "announce_all_notify": "Delivery announcement",
           "wled_host": "Porch WLED address",
-          "external_url": "Remote URL for notification links (optional)"
+          "external_url": "Remote URL for notification links (optional)",
+          "living_windows": "Living room windows",
+          "bedroom_windows": "Bedroom windows",
+          "window_delay_minutes": "Window open delay"
         },
         "data_description": {
           "person_1": "Gets the vacation messages and washer / mail notifications.",
@@ -23,7 +26,10 @@
           "announce_notify": "Alexa notify action for 'The washing is done'.",
           "announce_all_notify": "Alexa notify action for mail / parcel announcements (all speakers).",
           "wled_host": "IP address or host name of the porch WLED controller.",
-          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically."
+          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically.",
+          "living_windows": "Window / door sensors. In winter, the living room aircon turns off while one has been open for the delay below.",
+          "bedroom_windows": "Same, for the bedroom aircon.",
+          "window_delay_minutes": "How long a window must stay open before the aircon turns off. Opening one for less than this does nothing."
         }
       }
     },
@@ -46,7 +52,10 @@
           "announce_notify": "Washer announcement",
           "announce_all_notify": "Delivery announcement",
           "wled_host": "Porch WLED address",
-          "external_url": "Remote URL for notification links (optional)"
+          "external_url": "Remote URL for notification links (optional)",
+          "living_windows": "Living room windows",
+          "bedroom_windows": "Bedroom windows",
+          "window_delay_minutes": "Window open delay"
         },
         "data_description": {
           "person_1": "Gets the vacation messages and washer / mail notifications.",
@@ -55,7 +64,10 @@
           "announce_notify": "Alexa notify action for 'The washing is done'.",
           "announce_all_notify": "Alexa notify action for mail / parcel announcements (all speakers).",
           "wled_host": "IP address or host name of the porch WLED controller.",
-          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically."
+          "external_url": "Leave blank to use your Nabu Casa / HA external URL automatically.",
+          "living_windows": "Window / door sensors. In winter, the living room aircon turns off while one has been open for the delay below.",
+          "bedroom_windows": "Same, for the bedroom aircon.",
+          "window_delay_minutes": "How long a window must stay open before the aircon turns off. Opening one for less than this does nothing."
         }
       }
     }

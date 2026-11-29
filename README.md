@@ -12,7 +12,7 @@ integration's setup dialog and stored in Home Assistant only.
 | Package | Does |
 |---|---|
 | `hc_blinds` | Sun-tracking blinds with manual-override detection and a timed summer mode |
-| `hc_climate` | Two aircons, each Automatic / Timer / Off per season |
+| `hc_climate` | Two aircons, each Automatic / Timer / Off per season; winter heating pauses while a window is open |
 | `hc_vacation` | Vacation mode: frost protection, pre-heat before return, early-return trigger |
 | `hc_washer` | "Washing is done" announcement and phone notifications (WashData or plug power) |
 | `hc_mail` | Porch WLED lights and mail / parcel notifications from Frigate porch events |
@@ -34,7 +34,8 @@ logbook. The **Dry run** dashboard shows all of it.
 2. HACS → ⋮ → **Custom repositories** → add this repo's URL, type **Integration** →
    download **Home config** → restart Home Assistant.
 3. Settings → Devices & services → **Add integration** → **Home config**, and pick your
-   people, phones, speakers and WLED address. The remote URL for notification links is
+   people, phones, speakers and WLED address, and optionally the window sensors per room
+   (winter heating pauses while a window has been open a few minutes). The remote URL for notification links is
    taken from Nabu Casa / HA's external URL unless you enter one.
 4. Optional, so the dashboard updates with each release, add to `configuration.yaml` and
    restart:

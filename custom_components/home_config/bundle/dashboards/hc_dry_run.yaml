@@ -103,6 +103,8 @@ views:
               - entity: input_select.living_aircon_summer_mode
               - entity: input_select.bedroom_aircon_summer_mode
               - entity: input_boolean.vacation_mode
+              - entity: binary_sensor.living_room_windows_open
+              - entity: binary_sensor.bedroom_windows_open
               - type: divider
               - entity: input_boolean.blinds_climate_live
                 name: Go live (turn Node-RED Blind Automation off first)

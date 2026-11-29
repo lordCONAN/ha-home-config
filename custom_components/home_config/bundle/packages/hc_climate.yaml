@@ -36,6 +36,11 @@
 # opened/closed), so if you change it by hand it stays like that until the next change.
 # Vacation mode takes over completely while it's on.
 #
+# Windows (winter only): if any window chosen for that room in the setup dialog has been
+# open for ${window_delay_minutes} min, that aircon is turned off ("Winter: window open"), so
+# opening a window to cool the house doesn't fight the heater. Opening one for a moment
+# does nothing. Heating resumes 1 min after the last window is closed.
+#
 # Dry run: no aircon is commanded until input_boolean.blinds_climate_live is on
 # (packages/hc_dry_run.yaml). The plan sensors still show what would happen and why.
 #
@@ -101,6 +106,24 @@ input_datetime:
     has_time: true
 
 template:
+  - binary_sensor:
+      # On once a window has been open for the set delay; off 1 min after all are closed.
+      - name: Living room windows open
+        unique_id: hc_living_room_windows_open
+        device_class: window
+        delay_on: { minutes: ${window_delay_minutes} }
+        delay_off: { minutes: 1 }
+        state: "{{ ${living_windows} | select('is_state', 'on') | list | count > 0 }}"
+        attributes:
+          open_windows: "{{ ${living_windows} | select('is_state', 'on') | map('state_attr', 'friendly_name') | list }}"
+      - name: Bedroom windows open
+        unique_id: hc_bedroom_windows_open
+        device_class: window
+        delay_on: { minutes: ${window_delay_minutes} }
+        delay_off: { minutes: 1 }
+        state: "{{ ${bedroom_windows} | select('is_state', 'on') | list | count > 0 }}"
+        attributes:
+          open_windows: "{{ ${bedroom_windows} | select('is_state', 'on') | map('state_attr', 'friendly_name') | list }}"
   - sensor:
       - name: Living room aircon plan
         unique_id: living_aircon_plan

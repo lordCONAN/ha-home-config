@@ -12,10 +12,13 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_EXTERNAL_URL,
+    CONF_WINDOW_DELAY,
     DOMAIN,
     ENTITY_SETTINGS,
     NOTIFY_SETTINGS,
+    SETTING_DEFAULTS,
     TEXT_SETTINGS,
+    WINDOW_SETTINGS,
 )
 
 
@@ -49,6 +52,15 @@ def _schema(hass: HomeAssistant, current: dict[str, Any]) -> vol.Schema:
             fields[marker] = notify
         elif key in TEXT_SETTINGS:
             fields[marker] = selector.TextSelector()
+    for key in WINDOW_SETTINGS:
+        fields[vol.Optional(key, default=current.get(key, SETTING_DEFAULTS[key]))] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
+        )
+    fields[
+        vol.Optional(CONF_WINDOW_DELAY, default=current.get(CONF_WINDOW_DELAY, SETTING_DEFAULTS[CONF_WINDOW_DELAY]))
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=0, max=30, step=1, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX)
+    )
     fields[
         vol.Optional(CONF_EXTERNAL_URL, description={"suggested_value": current.get(CONF_EXTERNAL_URL, "")})
     ] = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.URL))

@@ -15,6 +15,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from .const import (
     CONF_EXTERNAL_URL,
     MANAGED_PREFIX,
+    SETTING_DEFAULTS,
     OUT_DASHBOARDS,
     OUT_PACKAGES,
     OUT_TEMPLATES,
@@ -29,7 +30,14 @@ NOTIFICATION_ID = "home_config_apply"
 
 def settings_for(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
     """Setup-dialog values (options override data), plus the external URL."""
-    values = {**entry.data, **entry.options}
+    values = {**SETTING_DEFAULTS, **entry.data, **entry.options}
+    for key, default in SETTING_DEFAULTS.items():
+        if values.get(key) is None:
+            values[key] = default
+    # Lists (window sensors) are written as a Jinja list literal, e.g. ['binary_sensor.a'].
+    values = {k: (repr([str(x) for x in v]) if isinstance(v, (list, tuple)) else v) for k, v in values.items()}
+    if isinstance(values.get("window_delay_minutes"), float):
+        values["window_delay_minutes"] = int(values["window_delay_minutes"])
     url = (values.get(CONF_EXTERNAL_URL) or "").strip()
     if not url:
         try:

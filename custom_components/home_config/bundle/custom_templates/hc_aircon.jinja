@@ -43,6 +43,10 @@
     {%- set r = ('none', none, 'Vacation mode') -%}
   {%- elif s == 'Off' -%}
     {%- set r = ('none', none, 'Season off') -%}
+  {%- elif s == 'Winter' and mode != 'Off'
+        and is_state('binary_sensor.' ~ ('living_room' if ac == 'living' else 'bedroom') ~ '_windows_open', 'on') -%}
+    {#- A window has been open for a few minutes: you're cooling the house, so don't heat -#}
+    {%- set r = ('off', none, 'Winter: window open') -%}
   {%- elif mode == 'Off' -%}
     {%- set r = ('off', none, s ~ ': off') -%}
   {%- elif mode == 'Timer' -%}
