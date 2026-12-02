@@ -54,7 +54,7 @@ views:
               {%- set t = state_attr('sensor.' ~ id ~ '_blind_plan', 'target') -%}
               {%- set pos = state_attr(cover, 'current_position') -%}
               {%- set d = is_state('binary_sensor.dry_run_' ~ id ~ '_blind_differs', 'on') -%}
-              | {{ name }} | {{ states('sensor.' ~ id ~ '_blind_plan') }} | {{ ('open' if t == 100 else 'closed' if t == 0 else t ~ ' %') if t is number else '– leave' }} | {{ pos }} % | {{ states('sensor.' ~ id ~ '_blind_control_status') }} | {{ '⚠️' if d else ('…' if t is number and (t - pos | int(0)) | abs > 5 else '✅') }} |
+              | {{ name }} | {{ states('sensor.' ~ id ~ '_blind_plan') }} | {{ ('open' if t == 100 else 'closed' if t == 0 else t ~ ' %') if t is number else '– leave' }} | {{ pos }} % | {{ states('sensor.' ~ id ~ '_blind_control_status') }} | {{ '⚠️' if d else ('…' if t is number and (t - pos | int(0)) | abs > 15 else '✅') }} |
               {% endfor %}
 
               ✅ same · … different, but under 10 min (still moving?) · ⚠️ different for 10 min+

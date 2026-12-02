@@ -12,10 +12,9 @@
       sun outside window azimuth range or below horizon -> closed (default position)
       cloud cover >= 75 %                               -> closed (oversteer)
       elevation <= low_el                               -> closed (oversteer, bedroom only)
-      elevation <= rule_el and azimuth in rule range    -> closed ("House blocking sun" / "Below Horizon" rule)
       otherwise                                         -> open
 -#}
-{%- macro blind_eval(start, end, rule_el, rule_az_from, rule_az_to, low_el, night_hold, override_timer) -%}
+{%- macro blind_eval(start, end, low_el, night_hold, override_timer) -%}
   {%- set mode = states('input_select.blind_mode') -%}
   {%- set az = state_attr('sun.sun', 'azimuth') | float(0) -%}
   {%- set el = state_attr('sun.sun', 'elevation') | float(-90) -%}
@@ -35,8 +34,6 @@
     {%- set r = ('Cloudy', 0) -%}
   {%- elif low_el is not none and el <= low_el -%}
     {%- set r = ('Sun too low', 0) -%}
-  {%- elif el <= rule_el and rule_az_from <= az <= rule_az_to -%}
-    {%- set r = ('House blocking sun', 0) -%}
   {%- else -%}
     {%- set r = ('Sun in window', 100) -%}
   {%- endif -%}
@@ -44,7 +41,7 @@
 {%- endmacro -%}
 
 {#- Per-blind wrappers so the geometry lives in one place -#}
-{%- macro bedroom_left() -%}{{ blind_eval(124, 260, 8.9, 229, 260, 2, true, 'timer.bedroom_left_blind_override') }}{%- endmacro -%}
-{%- macro bedroom_right() -%}{{ blind_eval(118, 252, 9.1, 221, 252, 2, true, 'timer.bedroom_right_blind_override') }}{%- endmacro -%}
-{%- macro living_left() -%}{{ blind_eval(145, 248, 3, 0, 249, none, false, 'timer.living_room_left_blind_override') }}{%- endmacro -%}
-{%- macro living_right() -%}{{ blind_eval(132, 238, 3, 0, 249, none, false, 'timer.living_room_right_blind_override') }}{%- endmacro -%}
+{%- macro bedroom_left() -%}{{ blind_eval(124, 260, 2, true, 'timer.bedroom_left_blind_override') }}{%- endmacro -%}
+{%- macro bedroom_right() -%}{{ blind_eval(118, 252, 2, true, 'timer.bedroom_right_blind_override') }}{%- endmacro -%}
+{%- macro living_left() -%}{{ blind_eval(145, 248, none, false, 'timer.living_room_left_blind_override') }}{%- endmacro -%}
+{%- macro living_right() -%}{{ blind_eval(132, 238, none, false, 'timer.living_room_right_blind_override') }}{%- endmacro -%}

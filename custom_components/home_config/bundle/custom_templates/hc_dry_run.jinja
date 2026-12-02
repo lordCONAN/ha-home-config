@@ -2,7 +2,7 @@
 {%- macro blind_differs(plan_sensor, cover) -%}
   {%- set t = state_attr(plan_sensor, 'target') -%}
   {%- set p = state_attr(cover, 'current_position') -%}
-  {{- (t is number and p is number and (t - p) | abs > 5) | lower -}}
+  {{- (t is number and p is number and (t - p) | abs > 15) | lower -}}
 {%- endmacro -%}
 
 {#- A plan of "none" (season off, vacation) never counts as different -#}

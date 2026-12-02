@@ -1,7 +1,8 @@
 # Replaces Node-RED tab: "Washing Machine Notification"
 #
 # Behaviour (same as the flow):
-#   - Machine starts -> marked running. Machine finishes -> wait 5 min.
+#   - Machine starts -> marked running. Machine finishes -> notify (Power detection waits
+#     5 min first, like Node-RED; WashData doesn't need to, it has already waited).
 #     Opening the washer door, or the machine starting again, cancels everything.
 #   - Then: Alexa announcement on the Echo Show, and a phone notification to whoever is home.
 #   - Anyone who is out gets notified when they get home, but only if the other
@@ -102,7 +103,11 @@ automation:
             sequence:
               - action: input_boolean.turn_off
                 target: { entity_id: input_boolean.washing_machine_running }
-              - delay: { minutes: 5 }
+              # Power detection: wait 5 min, like Node-RED, in case it's only a pause.
+              # WashData already waits out the end of the cycle (paused -> ending -> finished,
+              # about 5-7 min after the power drops), so another 5 min would make the
+              # notification arrive ~12 min late and you'd usually have opened the door by then.
+              - delay: { minutes: "{{ 5 if trigger.id == 'power_finished' else 0 }}" }
               - variables:
                   # WashData's last-cycle sensor says which program it was and how long it took
                   program: "{{ state_attr('sensor.laundry_washing_machine_last_cycle_duration', 'program') }}"

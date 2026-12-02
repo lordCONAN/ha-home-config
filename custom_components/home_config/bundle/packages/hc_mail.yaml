@@ -96,6 +96,51 @@ script:
               entity_id: input_boolean.mail_live
               message: would set porch lights to {{ scene }}
 
+  delivery_watch_letterbox:
+    alias: Delivery - watch letterbox
+    mode: single
+    max_exceeded: silent
+    fields:
+      event_id: { description: Frigate event id }
+    sequence:
+      - wait_template: "{{ is_state('binary_sensor.letterbox_sensor_contact', 'on') }}"
+        timeout: { minutes: 5 }
+        continue_on_timeout: false
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: input_boolean.mail_recieved
+            to: "off"
+        timeout: { minutes: 2 }
+      - condition: template
+        value_template: "{{ wait.trigger is none }}"
+      - action: script.porch_wled
+        data: { scene: mail_alert }
+      - action: script.delivery_notify
+        data: { kind: letter, event_id: "{{ event_id }}" }
+
+  delivery_watch_parcel_box:
+    alias: Delivery - watch parcel box
+    mode: single
+    max_exceeded: silent
+    fields:
+      event_id: { description: Frigate event id }
+    sequence:
+      - wait_template: "{{ is_state('binary_sensor.parcel_box_sensor_contact', 'on') }}"
+        timeout: { minutes: 5 }
+        continue_on_timeout: false
+      - action: script.delivery_clear_notifications
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: input_boolean.package_recieved
+            to: "off"
+        timeout: { minutes: 2 }
+      - condition: template
+        value_template: "{{ wait.trigger is none }}"
+      - action: script.porch_wled
+        data: { scene: parcel_alert }
+      - action: script.delivery_notify
+        data: { kind: parcel, event_id: "{{ event_id }}" }
+
   delivery_notify:
     alias: Delivery notification
     mode: parallel
@@ -144,8 +189,11 @@ automation:
   - id: porch_delivery_detection
     alias: Delivery - porch person detected
     description: Migrated from Node-RED "Mail Notification"
-    mode: parallel
-    max: 10
+    # Frigate sends many updates per visit, often several at once. single + silent drops
+    # the near-simultaneous duplicates; the run itself is instant (the box waits are in
+    # scripts that only ever run once at a time), so the next real visit is never missed.
+    mode: single
+    max_exceeded: silent
     triggers:
       - trigger: mqtt
         topic: frigate/events
@@ -182,40 +230,14 @@ automation:
       - action: timer.start
         target: { entity_id: timer.porch_lights }
 
-      - parallel:
-          # --- Letterbox ---
-          - sequence:
-              - wait_template: "{{ is_state('binary_sensor.letterbox_sensor_contact', 'on') }}"
-                timeout: { minutes: 5 }
-                continue_on_timeout: false
-              - wait_for_trigger:
-                  - trigger: state
-                    entity_id: input_boolean.mail_recieved
-                    to: "off"
-                timeout: { minutes: 2 }
-              - condition: template
-                value_template: "{{ wait.trigger is none }}"
-              - action: script.porch_wled
-                data: { scene: mail_alert }
-              - action: script.delivery_notify
-                data: { kind: letter, event_id: "{{ event_id }}" }
-          # --- Parcel box ---
-          - sequence:
-              - wait_template: "{{ is_state('binary_sensor.parcel_box_sensor_contact', 'on') }}"
-                timeout: { minutes: 5 }
-                continue_on_timeout: false
-              - action: script.delivery_clear_notifications
-              - wait_for_trigger:
-                  - trigger: state
-                    entity_id: input_boolean.package_recieved
-                    to: "off"
-                timeout: { minutes: 2 }
-              - condition: template
-                value_template: "{{ wait.trigger is none }}"
-              - action: script.porch_wled
-                data: { scene: parcel_alert }
-              - action: script.delivery_notify
-                data: { kind: parcel, event_id: "{{ event_id }}" }
+      # Watch the boxes. Each watcher runs once at a time; calls while it's already
+      # waiting are ignored, so one delivery = one notification.
+      - action: script.turn_on
+        target: { entity_id: script.delivery_watch_letterbox }
+        data: { variables: { event_id: "{{ event_id }}" } }
+      - action: script.turn_on
+        target: { entity_id: script.delivery_watch_parcel_box }
+        data: { variables: { event_id: "{{ event_id }}" } }
 
   - id: porch_delivery_lights_off
     alias: Delivery - porch lights off

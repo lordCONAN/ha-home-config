@@ -171,7 +171,7 @@ automation:
                 - condition: template
                   value_template: >-
                     {{ target is number and current is number
-                       and ((target - current) | abs > 5
+                       and ((target - current) | abs > 15
                             or (states(repeat.item.cmd) | int(-1)) != target) }}
               then:
                 - action: script.blind_set_position
@@ -214,14 +214,14 @@ automation:
           # Moved somewhere we didn't send it -> start (or restart) the 2 h override
           - conditions:
               - condition: template
-                value_template: "{{ pos >= 0 and (pos - cmd) | abs > 5 }}"
+                value_template: "{{ pos >= 0 and (pos - cmd) | abs > 15 }}"
             sequence:
               - action: timer.start
                 target: { entity_id: "{{ b.timer }}" }
           # Put back where automation wants it -> cancel the override (Node-RED "reset")
           - conditions:
               - condition: template
-                value_template: "{{ (pos - cmd) | abs <= 5 and is_state(b.timer, 'active') }}"
+                value_template: "{{ (pos - cmd) | abs <= 15 and is_state(b.timer, 'active') }}"
             sequence:
               - action: timer.cancel
                 target: { entity_id: "{{ b.timer }}" }
